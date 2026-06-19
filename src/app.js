@@ -14,6 +14,7 @@ const waitlistRoutes = require('./routes/waitlists');
 const checkinRoutes = require('./routes/checkins');
 const notificationRoutes = require('./routes/notifications');
 const authRoutes = require('./routes/auth');
+const analyticsRoutes = require('./routes/analytics');
 
 const app = express();
 
@@ -40,6 +41,7 @@ app.use('/api/registrations', registrationRoutes);
 app.use('/api/waitlists', waitlistRoutes);
 app.use('/api/checkins', checkinRoutes);
 app.use('/api/notifications', notificationRoutes);
+app.use('/api/analytics', analyticsRoutes);
 
 app.use(errorHandler);
 

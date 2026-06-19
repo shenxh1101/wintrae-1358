@@ -106,32 +106,19 @@ exports.createRegistration = async (req, res, next) => {
       user: userId
     });
 
-    if (existingRegistration) {
-      if (existingRegistration.status === 'cancelled') {
-        existingRegistration.status = 'registered';
-        existingRegistration.cancelledAt = undefined;
-        existingRegistration.cancelReason = undefined;
-        existingRegistration.answers = answers || existingRegistration.answers;
-        await existingRegistration.save();
-        return res.status(200).json({
-          success: true,
-          data: existingRegistration,
-          message: '已重新报名'
-        });
-      }
+    const existingWaitlist = await Waitlist.findOne({
+      event: eventId,
+      user: userId
+    });
+
+    if (existingRegistration && existingRegistration.status !== 'cancelled') {
       return res.status(400).json({
         success: false,
         message: '您已报名此活动'
       });
     }
 
-    const existingWaitlist = await Waitlist.findOne({
-      event: eventId,
-      user: userId,
-      status: 'waiting'
-    });
-
-    if (existingWaitlist) {
+    if (existingWaitlist && existingWaitlist.status === 'waiting') {
       return res.status(400).json({
         success: false,
         message: '您已在候补队列中'
@@ -158,12 +145,22 @@ exports.createRegistration = async (req, res, next) => {
         });
       }
 
-      const waitlistEntry = await Waitlist.create({
-        event: eventId,
-        user: userId,
-        answers: answers || [],
-        position: waitlistCount + 1
-      });
+      let waitlistEntry;
+      if (existingWaitlist) {
+        existingWaitlist.status = 'waiting';
+        existingWaitlist.cancelledAt = undefined;
+        existingWaitlist.promotedAt = undefined;
+        existingWaitlist.answers = answers || existingWaitlist.answers;
+        existingWaitlist.position = waitlistCount + 1;
+        waitlistEntry = await existingWaitlist.save();
+      } else {
+        waitlistEntry = await Waitlist.create({
+          event: eventId,
+          user: userId,
+          answers: answers || [],
+          position: waitlistCount + 1
+        });
+      }
 
       await waitlistEntry.populate('event', 'title startTime endTime location');
 
@@ -175,11 +172,21 @@ exports.createRegistration = async (req, res, next) => {
       });
     }
 
-    const registration = await Registration.create({
-      event: eventId,
-      user: userId,
-      answers: answers || []
-    });
+    let registration;
+    if (existingRegistration && existingRegistration.status === 'cancelled') {
+      existingRegistration.status = 'registered';
+      existingRegistration.cancelledAt = undefined;
+      existingRegistration.cancelReason = undefined;
+      existingRegistration.answers = answers || existingRegistration.answers;
+      existingRegistration.registeredAt = new Date();
+      registration = await existingRegistration.save();
+    } else {
+      registration = await Registration.create({
+        event: eventId,
+        user: userId,
+        answers: answers || []
+      });
+    }
 
     event.currentParticipants += 1;
     await event.save();
@@ -188,7 +195,8 @@ exports.createRegistration = async (req, res, next) => {
 
     res.status(201).json({
       success: true,
-      data: registration
+      data: registration,
+      message: existingRegistration ? '已重新报名' : '报名成功'
     });
   } catch (error) {
     next(error);
@@ -296,12 +304,30 @@ exports.cancelRegistration = async (req, res, next) => {
       }).sort({ position: 1 });
 
       if (nextWaitlist && event.currentParticipants < event.maxParticipants) {
-        await Registration.create({
+        const promotedUserId = nextWaitlist.user;
+        const oldRegistration = await Registration.findOne({
           event: event._id,
-          user: nextWaitlist.user,
-          answers: nextWaitlist.answers
+          user: promotedUserId
         });
 
+        if (oldRegistration) {
+          oldRegistration.status = 'registered';
+          oldRegistration.cancelledAt = undefined;
+          oldRegistration.cancelReason = undefined;
+          oldRegistration.answers = nextWaitlist.answers && nextWaitlist.answers.length > 0
+            ? nextWaitlist.answers
+            : oldRegistration.answers;
+          oldRegistration.registeredAt = new Date();
+          await oldRegistration.save();
+        } else {
+          await Registration.create({
+            event: event._id,
+            user: promotedUserId,
+            answers: nextWaitlist.answers || []
+          });
+        }
+
+        const promotedPosition = nextWaitlist.position;
         nextWaitlist.status = 'promoted';
         nextWaitlist.promotedAt = new Date();
         await nextWaitlist.save();
@@ -310,7 +336,7 @@ exports.cancelRegistration = async (req, res, next) => {
         await event.save();
 
         await Waitlist.updateMany(
-          { event: event._id, status: 'waiting', position: { $gt: nextWaitlist.position } },
+          { event: event._id, status: 'waiting', position: { $gt: promotedPosition } },
           { $inc: { position: -1 } }
         );
       }

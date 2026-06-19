@@ -136,11 +136,10 @@ exports.joinWaitlist = async (req, res, next) => {
 
     const existingWaitlist = await Waitlist.findOne({
       event: eventId,
-      user: userId,
-      status: 'waiting'
+      user: userId
     });
 
-    if (existingWaitlist) {
+    if (existingWaitlist && existingWaitlist.status === 'waiting') {
       return res.status(400).json({
         success: false,
         message: '您已在候补队列中'
@@ -159,12 +158,23 @@ exports.joinWaitlist = async (req, res, next) => {
       });
     }
 
-    const waitlistEntry = await Waitlist.create({
-      event: eventId,
-      user: userId,
-      answers: answers || [],
-      position: waitlistCount + 1
-    });
+    let waitlistEntry;
+    if (existingWaitlist) {
+      existingWaitlist.status = 'waiting';
+      existingWaitlist.cancelledAt = undefined;
+      existingWaitlist.promotedAt = undefined;
+      existingWaitlist.answers = answers || existingWaitlist.answers;
+      existingWaitlist.position = waitlistCount + 1;
+      existingWaitlist.addedAt = new Date();
+      waitlistEntry = await existingWaitlist.save();
+    } else {
+      waitlistEntry = await Waitlist.create({
+        event: eventId,
+        user: userId,
+        answers: answers || [],
+        position: waitlistCount + 1
+      });
+    }
 
     await waitlistEntry.populate('event', 'title startTime endTime location');
 
@@ -248,24 +258,41 @@ exports.promoteWaitlist = async (req, res, next) => {
     const promoted = [];
 
     for (const entry of waitlistEntries) {
+      if (event.currentParticipants >= event.maxParticipants) break;
+
+      const targetUserId = entry.user;
       const existingRegistration = await Registration.findOne({
         event: eventId,
-        user: entry.user,
-        status: { $ne: 'cancelled' }
+        user: targetUserId
       });
 
-      if (!existingRegistration) {
+      let registrationOk = false;
+      if (existingRegistration) {
+        if (existingRegistration.status === 'cancelled') {
+          existingRegistration.status = 'registered';
+          existingRegistration.cancelledAt = undefined;
+          existingRegistration.cancelReason = undefined;
+          existingRegistration.answers = entry.answers && entry.answers.length > 0
+            ? entry.answers
+            : existingRegistration.answers;
+          existingRegistration.registeredAt = new Date();
+          await existingRegistration.save();
+          registrationOk = true;
+        }
+      } else {
         await Registration.create({
           event: eventId,
-          user: entry.user,
-          answers: entry.answers
+          user: targetUserId,
+          answers: entry.answers || []
         });
+        registrationOk = true;
+      }
 
+      if (registrationOk) {
         entry.status = 'promoted';
         entry.promotedAt = new Date();
         await entry.save();
-
-        promoted.push(entry.user);
+        promoted.push(targetUserId);
         event.currentParticipants += 1;
       }
     }

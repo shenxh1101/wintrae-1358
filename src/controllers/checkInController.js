@@ -125,11 +125,19 @@ exports.verifyCheckIn = async (req, res, next) => {
       });
     }
 
-    if (event.checkInCode && code && event.checkInCode !== code) {
-      return res.status(400).json({
-        success: false,
-        message: '签到码无效'
-      });
+    if (event.checkInCode) {
+      if (!code) {
+        return res.status(400).json({
+          success: false,
+          message: '该活动需要签到码，请输入签到码'
+        });
+      }
+      if (event.checkInCode !== code) {
+        return res.status(400).json({
+          success: false,
+          message: '签到码无效'
+        });
+      }
     }
 
     if (event.checkInStartTime && now < new Date(event.checkInStartTime)) {
@@ -223,11 +231,19 @@ exports.selfCheckIn = async (req, res, next) => {
       });
     }
 
-    if (event.checkInCode && code && event.checkInCode !== code) {
-      return res.status(400).json({
-        success: false,
-        message: '签到码无效'
-      });
+    if (event.checkInCode) {
+      if (!code) {
+        return res.status(400).json({
+          success: false,
+          message: '该活动需要签到码，请扫描二维码或输入签到码'
+        });
+      }
+      if (event.checkInCode !== code) {
+        return res.status(400).json({
+          success: false,
+          message: '签到码无效'
+        });
+      }
     }
 
     if (event.checkInStartTime && now < new Date(event.checkInStartTime)) {
